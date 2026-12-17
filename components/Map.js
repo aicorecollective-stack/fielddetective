@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { MAP_LAYERS } from './constants'
 import { getR, isAnc } from './helpers'
+import { cellsFor, loadCell, checkPosition, ZONE_STYLE } from './zones'
 
-export default function MapComponent({ finds, currentPos, routePoints, layerIdx, onMapClick, tapMode, mapGetCenterRef, mapInstRef }) {
+export default function MapComponent({ finds, currentPos, routePoints, layerIdx, onMapClick, tapMode, mapGetCenterRef, mapInstRef, showZones, onZoneAlert, lang }) {
   const divRef     = useRef(null)
   const mapRef     = useRef(null)
   const tileRef    = useRef(null)
   const markersRef = useRef([])
   const routePLRef = useRef(null)
   const posRef     = useRef(null)
+  const zoneGroupRef = useRef(null)
+  const zonesRef     = useRef({})        // featureId -> feature
+  const lastAlertRef = useRef('')
+  const onZoneAlertRef = useRef(onZoneAlert)
+  useEffect(() => { onZoneAlertRef.current = onZoneAlert }, [onZoneAlert])
   const [ready, setReady] = useState(false)
   const [mapH, setMapH]   = useState(400)
   const onMapClickRef = useRef(onMapClick)
@@ -92,6 +98,65 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     if (routePLRef.current) { try { mapRef.current.removeLayer(routePLRef.current) } catch {} }
     routePLRef.current = window.L.polyline(routePoints.map(p => [p.lat, p.lng]), { color: '#d4a853', weight: 3, dashArray: '6 4' }).addTo(mapRef.current)
   }, [routePoints, ready])
+
+  // Protected / archaeological zones
+  useEffect(() => {
+    if (!ready || !mapRef.current || !window.L) return
+    const L = window.L, map = mapRef.current
+    if (!showZones) {
+      if (zoneGroupRef.current) { map.removeLayer(zoneGroupRef.current); zoneGroupRef.current = null }
+      lastAlertRef.current = ''
+      if (onZoneAlertRef.current) onZoneAlertRef.current(null)
+      return
+    }
+    const group = L.layerGroup().addTo(map)
+    zoneGroupRef.current = group
+    const drawn = new Set()
+    let timer = null
+    const draw = (f) => {
+      if (drawn.has(f.id)) return
+      drawn.add(f.id)
+      zonesRef.current[f.id] = f
+      const st = ZONE_STYLE[f.kind]
+      const label = `${st.emoji} <b>${f.name || (f.kind==='arch' ? (lang==='el'?'Αρχαιολογικός χώρος':'Archaeological site') : (lang==='el'?'Προστατευόμενη περιοχή':'Protected area'))}</b>${f.title?`<br><small>${f.title}</small>`:''}`
+      if (f.rings.length) {
+        f.rings.forEach(r => L.polygon(r, { color: st.color, weight: 2, fillOpacity: st.fill, interactive: true }).bindPopup(label).addTo(group))
+      } else if (f.center) {
+        L.circle(f.center, { radius: 60, color: st.color, weight: 2, fillOpacity: 0.3 }).bindPopup(label).addTo(group)
+      }
+    }
+    const refresh = async () => {
+      if (map.getZoom() < 11) return
+      const b = map.getBounds()
+      const keys = cellsFor({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() })
+      if (!keys) return
+      const lists = await Promise.all(keys.map(loadCell))
+      lists.flat().forEach(draw)
+    }
+    const onMove = () => { clearTimeout(timer); timer = setTimeout(refresh, 600) }
+    map.on('moveend', onMove)
+    refresh()
+    return () => { clearTimeout(timer); map.off('moveend', onMove); try { map.removeLayer(group) } catch {} }
+  }, [showZones, ready, lang])
+
+  // Zone alert from live position (also fetches the cell around the user so alerts work without panning)
+  useEffect(() => {
+    if (!showZones || !currentPos || !onZoneAlertRef.current) return
+    let cancelled = false
+    ;(async () => {
+      const key = `${Math.floor(currentPos.lat/0.1)}_${Math.floor(currentPos.lng/0.1)}`
+      const list = await loadCell(key)
+      list.forEach(f => { zonesRef.current[f.id] = f })
+      if (cancelled) return
+      const hit = checkPosition(currentPos, Object.values(zonesRef.current))
+      const sig = hit ? `${hit.f.id}:${hit.state}` : ''
+      if (sig !== lastAlertRef.current) {
+        lastAlertRef.current = sig
+        onZoneAlertRef.current(hit)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [currentPos, showZones])
 
   // Position dot
   useEffect(() => {

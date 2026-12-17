@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, getProfile } from '../lib/supabase'
 import dynamic from 'next/dynamic'
 import { MAP_LAYERS, CATEGORIES, RARITY } from './constants'
-import { getR, isAnc, fmtTime, haverD, callAI, exportGPX } from './helpers'
+import { getR, isAnc, fmtTime, haverD, callAI, exportGPX, exportKML, exportCSV } from './helpers'
 
 const MapComponent    = dynamic(() => import('./Map'),           { ssr: false })
 const OfflineManager  = dynamic(() => import('./OfflineManager'), { ssr: false })
@@ -23,7 +23,7 @@ const T = {
     ancient:'⚠️ Πιθανό Αρχαίο Εύρημα', ancientLaw:'Ν.3028/2002: Δήλωση εντός 3 ημερών',
     ministry:'📞 Υπ. Πολιτισμού: 213 214 9805',
     sessionDone:'Συνεδρία Ολοκληρώθηκε!', route:'Διαδρομή', finds:'Ευρήματα',
-    duration:'Διάρκεια', distance:'Απόσταση', exportGpx:'📤 Εξαγωγή GPX',
+    duration:'Διάρκεια', distance:'Απόσταση', exportGpx:'📤 Εξαγωγή GPX', exportKml:'🗺️ KML', exportCsv:'📊 CSV', conservation:'Οδηγός καθαρισμού & συντήρησης', soil:'Τύπος εδάφους', conserveWarn:'Μην καθαρίζεις με σκληρά μέσα. Αν είναι αρχαίο, δήλωσέ το στην Εφορεία.',
     aiSummary:'AI Σύνοψη Συνεδρίας', generating:'Δημιουργία...', getInsight:'Λήψη Σύνοψης',
     newSession:'Νέα Συνεδρία', history:'Ιστορικό', settings:'Ρυθμίσεις',
     noFinds:'Δεν βρέθηκαν ευρήματα', noSessions:'Καμία συνεδρία ακόμα',
@@ -52,7 +52,7 @@ const T = {
     ancient:'⚠️ Possible Ancient Find', ancientLaw:'Law 3028/2002: Report within 3 days',
     ministry:'📞 Ministry of Culture: 213 214 9805',
     sessionDone:'Session Complete!', route:'Route', finds:'Finds',
-    duration:'Duration', distance:'Distance', exportGpx:'📤 Export GPX',
+    duration:'Duration', distance:'Distance', exportGpx:'📤 Export GPX', exportKml:'🗺️ KML', exportCsv:'📊 CSV', conservation:'Cleaning & conservation guide', soil:'Soil type', conserveWarn:'Do not clean with harsh methods. If ancient, report it to the authorities.',
     aiSummary:'AI Session Summary', generating:'Generating...', getInsight:'Get Summary',
     newSession:'New Session', history:'History', settings:'Settings',
     noFinds:'No finds yet', noSessions:'No sessions yet',
@@ -323,7 +323,7 @@ function FindModal({ lang, sessions, pos, onClose, onSave }) {
   const [b64, setB64]             = useState(null)
   const [aiData, setAiData]       = useState(null)
   const [aiErr, setAiErr]         = useState(null)
-  const [form, setForm]           = useState({ name:'', category:'Coin', depth:'', notes:'', rarity:1 })
+  const [form, setForm]           = useState({ name:'', category:'Coin', depth:'', soil:'', notes:'', rarity:1 })
   const [saving, setSaving]       = useState(false)
   const camRef = useRef(null), galRef = useRef(null)
 
@@ -360,7 +360,8 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
   "value": "50-200 EUR",
   "ancient": false,
   "historical_context": "2-3 sentences in ${lang==='el'?'Greek':'English'} about historical significance",
-  "why_this_match": "1-2 sentences in ${lang==='el'?'Greek':'English'} explaining the visual reasoning"
+  "why_this_match": "1-2 sentences in ${lang==='el'?'Greek':'English'} explaining the visual reasoning",
+  "conservation": "2-4 short sentences in ${lang==='el'?'Greek':'English'}: safe first-aid cleaning and storage for this material (e.g. dry soft brush only, no polishing, no acids, keep damp-dug items from drying too fast). Say what NOT to do. If the object may be ancient or silver/bronze, recommend leaving it uncleaned"
 }`,
               imageBase64: compressed,
             })
@@ -394,6 +395,7 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
       name:     form.name,
       category: form.category,
       depth:    parseInt(form.depth) || 0,
+      soil:     form.soil,
       notes:    form.notes,
       rarity:   form.rarity,
       lat:      pos?.lat || (37.984+(Math.random()-0.5)*0.01),
@@ -517,6 +519,13 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
                     </div>
                   )}
 
+                  {aiData.conservation && (
+                    <div style={{borderTop:'1px solid #334155',paddingTop:'10px',marginTop:'10px'}}>
+                      <div style={{color:'#64748b',fontSize:'11px',marginBottom:'4px'}}>🧼 {t.conservation}</div>
+                      <div className='fd-text-sm' style={{color:'#e2e8f0',lineHeight:'1.6'}}>{aiData.conservation}</div>
+                    </div>
+                  )}
+
                   {/* Ancient warning */}
                   {aiData.ancient && (
                     <div style={{marginTop:'10px',background:'rgba(245,158,11,0.1)',border:'1px solid #f59e0b',borderRadius:'8px',padding:'10px 12px'}}>
@@ -550,6 +559,14 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
                   <input type="number" value={form.depth} onChange={e=>setForm(f=>({...f,depth:e.target.value}))} placeholder="e.g. 15"
                     style={{width:'100%',background:'#1e293b',border:'1px solid #334155',borderRadius:'10px',padding:'11px 13px',color:'#f8fafc',fontSize:'14px',boxSizing:'border-box',outline:'none'}}/>
                 </div>
+              </div>
+
+              <div style={{marginBottom:'14px'}}>
+                <label style={{display:'block',color:'#64748b',fontSize:'12px',marginBottom:'5px'}}>{t.soil}</label>
+                <select value={form.soil} onChange={e=>setForm(f=>({...f,soil:e.target.value}))}
+                  style={{width:'100%',background:'#1e293b',border:'1px solid #334155',borderRadius:'10px',padding:'11px 13px',color:'#f8fafc',fontSize:'14px',boxSizing:'border-box',outline:'none'}}>
+                  {['','Clay','Sand','Loam','Rocky','Gravel','Peat'].map(x=><option key={x} value={x}>{x||'—'}</option>)}
+                </select>
               </div>
 
               <div style={{marginBottom:'14px'}}>
@@ -680,6 +697,14 @@ Write a brief summary in ${lang==='el'?'Greek (Ελληνικά)':'English'} (3-
             style={{flex:1,background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'14px',borderRadius:'12px',fontWeight:'600',fontSize:'14px',cursor:'pointer'}}>
             {t.exportGpx}
           </button>
+          <button onClick={()=>exportKML(session,finds,session.route||[])}
+            style={{background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'14px 10px',borderRadius:'12px',fontWeight:'600',fontSize:'13px',cursor:'pointer'}}>
+            {t.exportKml}
+          </button>
+          <button onClick={()=>exportCSV(session,finds)}
+            style={{background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'14px 10px',borderRadius:'12px',fontWeight:'600',fontSize:'13px',cursor:'pointer'}}>
+            {t.exportCsv}
+          </button>
           <button onClick={onDone}
             style={{flex:2,background:'#d4a853',border:'none',color:'#0f172a',padding:'14px',borderRadius:'12px',fontWeight:'700',fontSize:'16px',cursor:'pointer'}}>
             🎉 {t.newSession}
@@ -718,7 +743,7 @@ function FindDetail({ find, lang, onClose, onDelete }) {
         <div style={{padding:'16px 20px'}}>
           {/* Basic info grid */}
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'10px',marginBottom:'14px'}}>
-            {[['📂','Category',find.category],['📏','Depth',`${find.depth}cm`],['📅','Date',find.date],['📍','GPS',`${find.lat?.toFixed(4)}°N`]].map(([ic,lbl,v])=>(
+            {[['📂','Category',find.category],['📏','Depth',`${find.depth}cm`],...(find.soil?[['🌍','Soil',find.soil]]:[]),['📅','Date',find.date],['📍','GPS',`${find.lat?.toFixed(4)}°N`]].map(([ic,lbl,v])=>(
               <div key={lbl} style={{background:'#0f172a',border:'1px solid #1e293b',borderRadius:'10px',padding:'10px 12px'}}>
                 <div style={{color:'#64748b',fontSize:'11px',marginBottom:'3px'}}>{ic} {lbl}</div>
                 <div style={{color:'#f8fafc',fontSize:'14px',fontWeight:'600'}}>{v}</div>
@@ -762,6 +787,12 @@ function FindDetail({ find, lang, onClose, onDelete }) {
                 <div style={{background:'#0f172a',border:'1px solid #d4a853',borderRadius:'10px',padding:'12px 14px',marginBottom:'12px'}}>
                   <div style={{color:'#d4a853',fontSize:'11px',marginBottom:'6px'}}>🔍 {t.whyThis}</div>
                   <div className='fd-text-sm' style={{color:'#94a3b8',lineHeight:'1.7',fontStyle:'italic'}}>{d.why_this_match}</div>
+                </div>
+              )}
+              {d.conservation && (
+                <div style={{background:'#0f172a',border:'1px solid #14b8a6',borderRadius:'10px',padding:'12px 14px',marginBottom:'12px'}}>
+                  <div style={{color:'#2dd4bf',fontSize:'11px',marginBottom:'6px'}}>🧼 {t.conservation}</div>
+                  <div className='fd-text-sm' style={{color:'#e2e8f0',lineHeight:'1.7'}}>{d.conservation}</div>
                 </div>
               )}
             </>
@@ -1012,6 +1043,8 @@ export default function App() {
   const [tappedLoc, setTappedLoc] = useState(null)
   const [layerIdx, setLayerIdx]   = useState(0)
   const [showLayerMenu, setShowLayerMenu] = useState(false)
+  const [showZones, setShowZones] = useState(() => load('fd_zones_on', false))
+  const [zoneAlert, setZoneAlert] = useState(null)
 
   // GPS session
   const [sessState, setSessState] = useState('idle')
@@ -1214,7 +1247,33 @@ export default function App() {
             <div style={{flex:1,position:'relative',minHeight:'200px'}}>
               <MapComponent finds={finds} currentPos={curPos} routePoints={route}
                 layerIdx={layerIdx} onMapClick={handleMapClick} tapMode={tapMode}
-                mapGetCenterRef={mapGetCenterRef} mapInstRef={mapInstRef}/>
+                mapGetCenterRef={mapGetCenterRef} mapInstRef={mapInstRef}
+                showZones={showZones} lang={lang}
+                onZoneAlert={(hit)=>{ setZoneAlert(hit); if(hit && hit.state==='inside' && navigator.vibrate) navigator.vibrate([300,150,300]) }}/>
+
+              {/* Zones toggle — floating top left */}
+              <div style={{position:'absolute',top:'10px',left:'50px',zIndex:999}}>
+                <button onClick={()=>{const v=!showZones;setShowZones(v);persist('fd_zones_on',v);if(!v)setZoneAlert(null)}}
+                  style={{background:showZones?'#ef4444':'rgba(15,23,42,0.88)',border:`1px solid ${showZones?'#ef4444':'#334155'}`,color:showZones?'white':'#f8fafc',borderRadius:'10px',padding:'8px 12px',cursor:'pointer',fontSize:'13px',fontWeight:'600',backdropFilter:'blur(4px)'}}>
+                  🏛️ {lang==='el'?'Ζώνες':'Zones'}
+                </button>
+              </div>
+
+              {/* Zone alert banner */}
+              {showZones && zoneAlert && (
+                <div style={{position:'absolute',bottom:'10px',left:'10px',right:'10px',zIndex:999,background:zoneAlert.state==='inside'?'rgba(127,29,29,0.96)':'rgba(120,53,15,0.96)',border:`1px solid ${zoneAlert.state==='inside'?'#ef4444':'#f59e0b'}`,borderRadius:'12px',padding:'12px 14px'}}>
+                  <div style={{color:'#fff',fontWeight:'700',fontSize:'14px',marginBottom:'3px'}}>
+                    {zoneAlert.state==='inside'?'⛔':'⚠️'} {zoneAlert.state==='inside'
+                      ?(lang==='el'?'Βρίσκεσαι μέσα σε προστατευόμενη ζώνη':'You are inside a protected zone')
+                      :(lang==='el'?`Πλησιάζεις προστατευόμενη ζώνη (${zoneAlert.dist} μ.)`:`Approaching a protected zone (${zoneAlert.dist} m)`)}
+                  </div>
+                  <div style={{color:'#fecaca',fontSize:'12px',lineHeight:'1.5'}}>
+                    {zoneAlert.f.name || (lang==='el'?'Χωρίς όνομα':'Unnamed')}{zoneAlert.f.title?` · ${zoneAlert.f.title}`:''}<br/>
+                    {lang==='el'?'Η ανίχνευση μετάλλων μπορεί να απαγορεύεται. Δεν είναι νομική επιβεβαίωση — έλεγξε με την Εφορεία Αρχαιοτήτων.':'Metal detecting may be prohibited here. This is not legal clearance — check with the authorities.'}
+                  </div>
+                  <a href="https://listedmonuments.culture.gr" target="_blank" rel="noreferrer" style={{color:'#fde68a',fontSize:'12px',display:'inline-block',marginTop:'4px'}}>ΥΠΠΟ ↗</a>
+                </div>
+              )}
 
               {/* Layer button — floating top right */}
               <div style={{position:'absolute',top:'10px',right:'10px',zIndex:999}}>
