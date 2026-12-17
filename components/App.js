@@ -349,15 +349,15 @@ function FindModal({ lang, sessions, pos, onClose, onSave }) {
             method:'POST', headers:{'Content-Type':'application/json'},
             body: JSON.stringify({
               prompt: `You are an expert archaeologist and numismatist analyzing a metal detector find photo.
-Respond in JSON only, no other text. Write "historical_context" and "why_this_match" in ${lang==='el'?'Greek (Ελληνικά)':'English'}:
+LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά)':'English'}. Write EVERY human-readable text value below in ${lang==='el'?'Greek (Ελληνικά), using Greek script — do not answer in English':'English'}. Keep the JSON keys exactly as shown (English). Respond with JSON only, no other text.
 {
-  "name": "object name (max 5 words, in English)",
-  "period": "historical period (in ${lang==='el'?'Greek':'English'})",
-  "material": "primary material (in ${lang==='el'?'Greek':'English'})",
+  "name": "object name, max 5 words, in ${lang==='el'?'Greek':'English'}",
+  "period": "historical period, in ${lang==='el'?'Greek':'English'}",
+  "material": "primary material, in ${lang==='el'?'Greek':'English'}",
   "composition": "metal percentages e.g. Ag 85% Cu 15%, or N/A",
   "rarity": 3,
   "confidence": 78,
-  "value": "50-200 EUR",
+  "value": "estimated value range, e.g. 50-200 EUR",
   "ancient": false,
   "historical_context": "2-3 sentences in ${lang==='el'?'Greek':'English'} about historical significance",
   "why_this_match": "1-2 sentences in ${lang==='el'?'Greek':'English'} explaining the visual reasoning",
@@ -615,7 +615,7 @@ function SessionSummary({ session, finds, lang, onDone }) {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({
           prompt: `You are a metal detecting expert. Session details: Location: ${session.location}, Duration: ${session.duration} min, Distance: ${session.distance}km, Finds: ${findsList.join(', ')||'none'}.
-Write a brief summary in ${lang==='el'?'Greek (Ελληνικά)':'English'} (3-4 sentences): what was found, historical significance of the area, and one practical tip for the next session here. Be enthusiastic and specific.`
+Write a brief summary ENTIRELY in ${lang==='el'?'Greek (Ελληνικά), not English':'English'} (3-4 sentences): what was found, historical significance of the area, and one practical tip for the next session here. Be enthusiastic and specific.`
         })
       })
       const data = await res.json()
