@@ -3,6 +3,9 @@ import { MAP_LAYERS } from './constants'
 import { getR, isAnc } from './helpers'
 import { cellsFor, loadCell, checkPosition, ZONE_STYLE } from './zones'
 
+// Deepest zoom that still makes sense for a layer: its native tile zoom + 2 levels of upscaling
+const maxZoomFor = (cfg) => Math.min(22, (cfg.maxNativeZoom || cfg.maxZoom || 18) + 2)
+
 // Build tile layer(s) for a config; historic layers sit on top of a base layer with some transparency
 function buildLayers(L, cfg) {
   const mk = (c) => {
@@ -23,6 +26,8 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
   const mapRef     = useRef(null)
   const tileRef    = useRef(null)
   const underRef   = useRef(null)
+  const layerMaxRef = useRef(20)
+  const curPosRef  = useRef(null)
   const markersRef = useRef([])
   const routePLRef = useRef(null)
   const posRef     = useRef(null)
@@ -68,7 +73,25 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     if (!ready || !divRef.current || mapRef.current) return
     const L = window.L
     const center = currentPos ? [currentPos.lat, currentPos.lng] : [37.9838, 23.7275]
-    mapRef.current = L.map(divRef.current, { zoomControl: true, maxZoom: 22, zoomSnap: 0.5, zoomDelta: 1 }).setView(center, 14)
+    mapRef.current = L.map(divRef.current, { zoomControl: true, maxZoom: 20, zoomSnap: 0.5, zoomDelta: 1 }).setView(center, 14)
+    // "Max zoom on my position" button under the +/- control
+    const Locate = L.Control.extend({
+      options: { position: 'topleft' },
+      onAdd() {
+        const a = L.DomUtil.create('a', 'leaflet-bar leaflet-control')
+        a.href = '#'; a.title = 'Max zoom'; a.innerHTML = '🎯'
+        a.style.cssText = 'width:34px;height:34px;line-height:34px;text-align:center;font-size:18px;background:#fff;display:block;text-decoration:none;border-radius:4px'
+        L.DomEvent.disableClickPropagation(a)
+        L.DomEvent.on(a, 'click', (e) => {
+          L.DomEvent.preventDefault(e)
+          const m = mapRef.current, p = curPosRef.current
+          if (!m) return
+          m.setView(p ? [p.lat, p.lng] : m.getCenter(), layerMaxRef.current, { animate: true })
+        })
+        return a
+      }
+    })
+    new Locate().addTo(mapRef.current)
     const first = buildLayers(L, MAP_LAYERS[0])
     tileRef.current = first.top.addTo(mapRef.current)
     if (mapInstRef)    mapInstRef.current    = mapRef.current
@@ -77,6 +100,8 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     ;[100, 400, 900].forEach(d => setTimeout(() => mapRef.current?.invalidateSize(), d))
     return () => { if (mapRef.current) { mapRef.current.remove(); mapRef.current = null } }
   }, [ready])
+
+  useEffect(() => { curPosRef.current = currentPos }, [currentPos])
 
   // Switch layer
   useEffect(() => {
@@ -87,6 +112,10 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     const { under, top } = buildLayers(L, MAP_LAYERS[layerIdx])
     if (under) underRef.current = under.addTo(mapRef.current)
     tileRef.current = top.addTo(mapRef.current)
+    const mz = maxZoomFor(MAP_LAYERS[layerIdx])
+    layerMaxRef.current = mz
+    mapRef.current.setMaxZoom(mz)
+    if (mapRef.current.getZoom() > mz) mapRef.current.setZoom(mz)
   }, [layerIdx, ready])
 
   // Finds markers
