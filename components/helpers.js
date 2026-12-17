@@ -35,13 +35,15 @@ export const callAI = async (prompt, img=null) => {
   return (await r.json()).content?.[0]?.text || "";
 };
 
+const esc = (v) => String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
 export const exportGPX = (session, finds, route=[]) => {
   const sf = finds.filter(f => f.sessionId === session.id);
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="FieldDetective" xmlns="http://www.topografix.com/GPX/1/1">
-  <metadata><name>${session.name}</name><time>${session.date}T00:00:00Z</time></metadata>
-  ${sf.map(f=>`<wpt lat="${f.lat}" lon="${f.lng}"><name>${f.name}</name><desc>${f.category} | ${f.depth}cm | Rarity:${f.rarity}/5</desc></wpt>`).join("\n  ")}
-  <trk><name>${session.name}</name><trkseg>
+  <metadata><name>${esc(session.name)}</name><time>${session.date}T00:00:00Z</time></metadata>
+  ${sf.map(f=>`<wpt lat="${f.lat}" lon="${f.lng}"><name>${esc(f.name)}</name><desc>${esc(f.category)} | ${f.depth}cm${f.soil?' | Soil:'+esc(f.soil):''} | Rarity:${f.rarity}/5</desc></wpt>`).join("\n  ")}
+  <trk><name>${esc(session.name)}</name><trkseg>
     ${route.map(p=>`<trkpt lat="${p.lat}" lon="${p.lng}"/>`).join("\n    ")}
   </trkseg></trk>
 </gpx>`;
@@ -49,4 +51,31 @@ export const exportGPX = (session, finds, route=[]) => {
   a.href = URL.createObjectURL(new Blob([xml], {type:"application/gpx+xml"}));
   a.download = `fielddetective-${session.name.replace(/\s+/g,"-")}-${session.date}.gpx`;
   a.click();
+};
+
+const download = (content, type, filename) => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], {type}));
+  a.download = filename;
+  a.click();
+};
+const slug = (session) => `fielddetective-${session.name.replace(/\s+/g,"-")}-${session.date}`;
+
+export const exportKML = (session, finds, route=[]) => {
+  const sf = finds.filter(f => f.sessionId === session.id);
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+  <name>${esc(session.name)}</name>
+  ${sf.map(f=>`<Placemark><name>${esc(f.name)}</name><description>${esc(`${f.category} | ${f.depth}cm${f.soil?' | '+f.soil:''} | Rarity ${f.rarity}/5 | ${f.date}`)}</description><Point><coordinates>${f.lng},${f.lat},0</coordinates></Point></Placemark>`).join("\n  ")}
+  ${route.length?`<Placemark><name>Route</name><LineString><tessellate>1</tessellate><coordinates>${route.map(p=>`${p.lng},${p.lat},0`).join(" ")}</coordinates></LineString></Placemark>`:""}
+</Document></kml>`;
+  download(kml, "application/vnd.google-earth.kml+xml", `${slug(session)}.kml`);
+};
+
+export const exportCSV = (session, finds) => {
+  const sf = finds.filter(f => f.sessionId === session.id);
+  const q = (v) => { let t = String(v ?? ""); if (/^[=+\-@\t\r]/.test(t) && isNaN(Number(t))) t = "'" + t; return `"${t.replace(/"/g,'""')}"`; };
+  const head = ["name","category","depth_cm","soil","rarity","date","lat","lng","ai_period","ai_value","notes"];
+  const rows = sf.map(f => [f.name,f.category,f.depth,f.soil,f.rarity,f.date,f.lat,f.lng,f.aiData?.period,f.aiData?.value,f.notes].map(q).join(","));
+  download("\ufeff" + [head.join(","), ...rows].join("\n"), "text/csv;charset=utf-8", `${slug(session)}.csv`);
 };

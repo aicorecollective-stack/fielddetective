@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { supabase, getProfile } from '../lib/supabase'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { supabase, authHeaders, getProfile, uploadFinds, uploadSessions, downloadAll, mergeById } from '../lib/supabase'
 import dynamic from 'next/dynamic'
 import { MAP_LAYERS, CATEGORIES, RARITY } from './constants'
-import { getR, isAnc, fmtTime, haverD, callAI, exportGPX } from './helpers'
+import { getR, isAnc, fmtTime, haverD, callAI, exportGPX, exportKML, exportCSV } from './helpers'
 
 const MapComponent    = dynamic(() => import('./Map'),           { ssr: false })
 const OfflineManager  = dynamic(() => import('./OfflineManager'), { ssr: false })
+const AiQuota         = dynamic(() => import('./AiQuota'),         { ssr: false })
 const AuthModal       = dynamic(() => import('./AuthModal'),       { ssr: false })
 const ProfileScreen   = dynamic(() => import('./ProfileScreen'),   { ssr: false })
 
@@ -23,7 +24,7 @@ const T = {
     ancient:'⚠️ Πιθανό Αρχαίο Εύρημα', ancientLaw:'Ν.3028/2002: Δήλωση εντός 3 ημερών',
     ministry:'📞 Υπ. Πολιτισμού: 213 214 9805',
     sessionDone:'Συνεδρία Ολοκληρώθηκε!', route:'Διαδρομή', finds:'Ευρήματα',
-    duration:'Διάρκεια', distance:'Απόσταση', exportGpx:'📤 Εξαγωγή GPX',
+    duration:'Διάρκεια', distance:'Απόσταση', exportGpx:'📤 Εξαγωγή GPX', exportKml:'🗺️ KML', exportCsv:'📊 CSV', conservation:'Οδηγός καθαρισμού & συντήρησης', soil:'Τύπος εδάφους', conserveWarn:'Μην καθαρίζεις με σκληρά μέσα. Αν είναι αρχαίο, δήλωσέ το στην Εφορεία.',
     aiSummary:'AI Σύνοψη Συνεδρίας', generating:'Δημιουργία...', getInsight:'Λήψη Σύνοψης',
     newSession:'Νέα Συνεδρία', history:'Ιστορικό', settings:'Ρυθμίσεις',
     noFinds:'Δεν βρέθηκαν ευρήματα', noSessions:'Καμία συνεδρία ακόμα',
@@ -52,7 +53,7 @@ const T = {
     ancient:'⚠️ Possible Ancient Find', ancientLaw:'Law 3028/2002: Report within 3 days',
     ministry:'📞 Ministry of Culture: 213 214 9805',
     sessionDone:'Session Complete!', route:'Route', finds:'Finds',
-    duration:'Duration', distance:'Distance', exportGpx:'📤 Export GPX',
+    duration:'Duration', distance:'Distance', exportGpx:'📤 Export GPX', exportKml:'🗺️ KML', exportCsv:'📊 CSV', conservation:'Cleaning & conservation guide', soil:'Soil type', conserveWarn:'Do not clean with harsh methods. If ancient, report it to the authorities.',
     aiSummary:'AI Session Summary', generating:'Generating...', getInsight:'Get Summary',
     newSession:'New Session', history:'History', settings:'Settings',
     noFinds:'No finds yet', noSessions:'No sessions yet',
@@ -73,6 +74,13 @@ const T = {
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 const useT = (lang) => T[lang] || T.en
+const aiHeaders = authHeaders
+const aiErrText = (code, lang) => code === 'login_required'
+  ? (lang==='el' ? 'Συνδέσου στο προφίλ σου για να χρησιμοποιήσεις την αναγνώριση AI. Μπορείς να συμπληρώσεις το εύρημα χειροκίνητα.' : 'Sign in to your profile to use AI identification. You can still fill in the find manually.')
+  : code === 'quota_exceeded'
+  ? (lang==='el' ? 'Έφτασες το ημερήσιο όριο δωρεάν αναγνωρίσεων AI. Μπορείς να συμπληρώσεις το εύρημα χειροκίνητα ή να αγοράσεις επιπλέον.' : 'You reached today\'s free AI limit. You can fill in the find manually or buy extra.')
+  : code
+
 const persist = (key, val) => { try { localStorage.setItem(key, JSON.stringify(val)) } catch {} }
 const load    = (key, def) => { try { return JSON.parse(localStorage.getItem(key)) ?? def } catch { return def } }
 
@@ -323,7 +331,8 @@ function FindModal({ lang, sessions, pos, onClose, onSave }) {
   const [b64, setB64]             = useState(null)
   const [aiData, setAiData]       = useState(null)
   const [aiErr, setAiErr]         = useState(null)
-  const [form, setForm]           = useState({ name:'', category:'Coin', depth:'', notes:'', rarity:1 })
+  const [aiCode, setAiCode]       = useState(null)
+  const [form, setForm]           = useState({ name:'', category:'Coin', depth:'', soil:'', notes:'', rarity:1 })
   const [saving, setSaving]       = useState(false)
   const camRef = useRef(null), galRef = useRef(null)
 
@@ -346,27 +355,28 @@ function FindModal({ lang, sessions, pos, onClose, onSave }) {
         setAiErr(null)
         try {
           const res = await fetch('/api/ai', {
-            method:'POST', headers:{'Content-Type':'application/json'},
+            method:'POST', headers: await aiHeaders(),
             body: JSON.stringify({
               prompt: `You are an expert archaeologist and numismatist analyzing a metal detector find photo.
-Respond in JSON only, no other text. Write "historical_context" and "why_this_match" in ${lang==='el'?'Greek (Ελληνικά)':'English'}:
+LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά)':'English'}. Write EVERY human-readable text value below in ${lang==='el'?'Greek (Ελληνικά), using Greek script — do not answer in English':'English'}. Keep the JSON keys exactly as shown (English). Respond with JSON only, no other text.
 {
-  "name": "object name (max 5 words, in English)",
-  "period": "historical period (in ${lang==='el'?'Greek':'English'})",
-  "material": "primary material (in ${lang==='el'?'Greek':'English'})",
+  "name": "object name, max 5 words, in ${lang==='el'?'Greek':'English'}",
+  "period": "historical period, in ${lang==='el'?'Greek':'English'}",
+  "material": "primary material, in ${lang==='el'?'Greek':'English'}",
   "composition": "metal percentages e.g. Ag 85% Cu 15%, or N/A",
   "rarity": 3,
   "confidence": 78,
-  "value": "50-200 EUR",
+  "value": "estimated value range, e.g. 50-200 EUR",
   "ancient": false,
   "historical_context": "2-3 sentences in ${lang==='el'?'Greek':'English'} about historical significance",
-  "why_this_match": "1-2 sentences in ${lang==='el'?'Greek':'English'} explaining the visual reasoning"
+  "why_this_match": "1-2 sentences in ${lang==='el'?'Greek':'English'} explaining the visual reasoning",
+  "conservation": "2-4 short sentences in ${lang==='el'?'Greek':'English'}: safe first-aid cleaning and storage for this material (e.g. dry soft brush only, no polishing, no acids, keep damp-dug items from drying too fast). Say what NOT to do. If the object may be ancient or silver/bronze, recommend leaving it uncleaned"
 }`,
               imageBase64: compressed,
             })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'AI error')
+          if (!res.ok) { const er = new Error(aiErrText(data.error, lang) || 'AI error'); er.code = data.error; throw er }
           const parsed = JSON.parse(data.text.replace(/```json|```/g,'').trim())
           setAiData(parsed)
           setForm(f=>({
@@ -375,7 +385,7 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
             rarity: Math.min(5, Math.max(1, parsed.rarity || 1)),
           }))
         } catch(e) {
-          setAiErr(e.message)
+          setAiErr(e.message); setAiCode(e.code || null)
         }
         setStep('form')
       }
@@ -394,6 +404,7 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
       name:     form.name,
       category: form.category,
       depth:    parseInt(form.depth) || 0,
+      soil:     form.soil,
       notes:    form.notes,
       rarity:   form.rarity,
       lat:      pos?.lat || (37.984+(Math.random()-0.5)*0.01),
@@ -517,6 +528,13 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
                     </div>
                   )}
 
+                  {aiData.conservation && (
+                    <div style={{borderTop:'1px solid #334155',paddingTop:'10px',marginTop:'10px'}}>
+                      <div style={{color:'#64748b',fontSize:'11px',marginBottom:'4px'}}>🧼 {t.conservation}</div>
+                      <div className='fd-text-sm' style={{color:'#e2e8f0',lineHeight:'1.6'}}>{aiData.conservation}</div>
+                    </div>
+                  )}
+
                   {/* Ancient warning */}
                   {aiData.ancient && (
                     <div style={{marginTop:'10px',background:'rgba(245,158,11,0.1)',border:'1px solid #f59e0b',borderRadius:'8px',padding:'10px 12px'}}>
@@ -528,6 +546,7 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
                 </div>
               )}
 
+              {aiErr && aiCode==='quota_exceeded' && <AiQuota lang={lang} compact/>}
               {aiErr && <div style={{background:'#ef444422',border:'1px solid #ef4444',borderRadius:'10px',padding:'10px 14px',marginBottom:'14px',fontSize:'12px',color:'#fca5a5'}}>⚠️ {aiErr}</div>}
 
               {/* Form fields */}
@@ -550,6 +569,14 @@ Respond in JSON only, no other text. Write "historical_context" and "why_this_ma
                   <input type="number" value={form.depth} onChange={e=>setForm(f=>({...f,depth:e.target.value}))} placeholder="e.g. 15"
                     style={{width:'100%',background:'#1e293b',border:'1px solid #334155',borderRadius:'10px',padding:'11px 13px',color:'#f8fafc',fontSize:'14px',boxSizing:'border-box',outline:'none'}}/>
                 </div>
+              </div>
+
+              <div style={{marginBottom:'14px'}}>
+                <label style={{display:'block',color:'#64748b',fontSize:'12px',marginBottom:'5px'}}>{t.soil}</label>
+                <select value={form.soil} onChange={e=>setForm(f=>({...f,soil:e.target.value}))}
+                  style={{width:'100%',background:'#1e293b',border:'1px solid #334155',borderRadius:'10px',padding:'11px 13px',color:'#f8fafc',fontSize:'14px',boxSizing:'border-box',outline:'none'}}>
+                  {['','Clay','Sand','Loam','Rocky','Gravel','Peat'].map(x=><option key={x} value={x}>{x||'—'}</option>)}
+                </select>
               </div>
 
               <div style={{marginBottom:'14px'}}>
@@ -595,14 +622,14 @@ function SessionSummary({ session, finds, lang, onDone }) {
     try {
       const findsList = sf.map(f=>`${f.name} (${f.category}, depth ${f.depth}cm, rarity ${f.rarity}/5${f.aiData?.ancient?' ANCIENT':''})`)
       const res = await fetch('/api/ai', {
-        method:'POST', headers:{'Content-Type':'application/json'},
+        method:'POST', headers: await aiHeaders(),
         body: JSON.stringify({
           prompt: `You are a metal detecting expert. Session details: Location: ${session.location}, Duration: ${session.duration} min, Distance: ${session.distance}km, Finds: ${findsList.join(', ')||'none'}.
-Write a brief summary in ${lang==='el'?'Greek (Ελληνικά)':'English'} (3-4 sentences): what was found, historical significance of the area, and one practical tip for the next session here. Be enthusiastic and specific.`
+Write a brief summary ENTIRELY in ${lang==='el'?'Greek (Ελληνικά), not English':'English'} (3-4 sentences): what was found, historical significance of the area, and one practical tip for the next session here. Be enthusiastic and specific.`
         })
       })
       const data = await res.json()
-      setSummary(data.text)
+      setSummary(res.ok ? data.text : aiErrText(data.error, lang))
     } catch(e) {}
     setLoading(false)
   }
@@ -680,6 +707,14 @@ Write a brief summary in ${lang==='el'?'Greek (Ελληνικά)':'English'} (3-
             style={{flex:1,background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'14px',borderRadius:'12px',fontWeight:'600',fontSize:'14px',cursor:'pointer'}}>
             {t.exportGpx}
           </button>
+          <button onClick={()=>exportKML(session,finds,session.route||[])}
+            style={{background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'14px 10px',borderRadius:'12px',fontWeight:'600',fontSize:'13px',cursor:'pointer'}}>
+            {t.exportKml}
+          </button>
+          <button onClick={()=>exportCSV(session,finds)}
+            style={{background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'14px 10px',borderRadius:'12px',fontWeight:'600',fontSize:'13px',cursor:'pointer'}}>
+            {t.exportCsv}
+          </button>
           <button onClick={onDone}
             style={{flex:2,background:'#d4a853',border:'none',color:'#0f172a',padding:'14px',borderRadius:'12px',fontWeight:'700',fontSize:'16px',cursor:'pointer'}}>
             🎉 {t.newSession}
@@ -718,7 +753,7 @@ function FindDetail({ find, lang, onClose, onDelete }) {
         <div style={{padding:'16px 20px'}}>
           {/* Basic info grid */}
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'10px',marginBottom:'14px'}}>
-            {[['📂','Category',find.category],['📏','Depth',`${find.depth}cm`],['📅','Date',find.date],['📍','GPS',`${find.lat?.toFixed(4)}°N`]].map(([ic,lbl,v])=>(
+            {[['📂','Category',find.category],['📏','Depth',`${find.depth}cm`],...(find.soil?[['🌍','Soil',find.soil]]:[]),['📅','Date',find.date],['📍','GPS',`${find.lat?.toFixed(4)}°N`]].map(([ic,lbl,v])=>(
               <div key={lbl} style={{background:'#0f172a',border:'1px solid #1e293b',borderRadius:'10px',padding:'10px 12px'}}>
                 <div style={{color:'#64748b',fontSize:'11px',marginBottom:'3px'}}>{ic} {lbl}</div>
                 <div style={{color:'#f8fafc',fontSize:'14px',fontWeight:'600'}}>{v}</div>
@@ -762,6 +797,12 @@ function FindDetail({ find, lang, onClose, onDelete }) {
                 <div style={{background:'#0f172a',border:'1px solid #d4a853',borderRadius:'10px',padding:'12px 14px',marginBottom:'12px'}}>
                   <div style={{color:'#d4a853',fontSize:'11px',marginBottom:'6px'}}>🔍 {t.whyThis}</div>
                   <div className='fd-text-sm' style={{color:'#94a3b8',lineHeight:'1.7',fontStyle:'italic'}}>{d.why_this_match}</div>
+                </div>
+              )}
+              {d.conservation && (
+                <div style={{background:'#0f172a',border:'1px solid #14b8a6',borderRadius:'10px',padding:'12px 14px',marginBottom:'12px'}}>
+                  <div style={{color:'#2dd4bf',fontSize:'11px',marginBottom:'6px'}}>🧼 {t.conservation}</div>
+                  <div className='fd-text-sm' style={{color:'#e2e8f0',lineHeight:'1.7'}}>{d.conservation}</div>
                 </div>
               )}
             </>
@@ -959,6 +1000,30 @@ function SettingsScreen({ lang, setLang, fontSize, setFontSize, finds, setFinds,
         <OfflineManager currentPos={currentPos} lang={lang}/>
       </Section>
 
+      {/* Hellenic Cadastre historical aerial photos */}
+      <Section icon="🕰️" title={lang==='el'?'Ιστορικές Αεροφωτογραφίες 1945–1960':'Historical Aerial Photos 1945–1960'}>
+        <button onClick={()=>window.open('https://gis.ktimanet.gr/wms/ktbasemap/default.aspx','_blank')}
+          style={{width:'100%',background:'#1e293b',border:'1px solid #d4a853',color:'#d4a853',padding:'12px',borderRadius:'10px',cursor:'pointer',fontWeight:'600',fontSize:'14px'}}>
+          🕰️ {lang==='el'?'Άνοιγμα στο Κτηματολόγιο ↗ (επίλεξε «1945 - 1960»)':'Open Hellenic Cadastre viewer ↗ (choose “1945 - 1960”)'}
+        </button>
+      </Section>
+
+      {/* Historical map sources */}
+      <Section icon="📜" title={lang==='el'?'Ιστορικοί χάρτες — πηγές':'Historical maps — sources'}>
+        <div style={{display:'flex',flexDirection:'column',gap:'8px'}}>
+          {[
+            ['Princeton — Carte de la Morée (1832)','https://maps.princeton.edu/catalog/princeton-rr1720068'],
+            ['Princeton — ΓΥΣ Πελοπόννησος (1926)','https://maps.princeton.edu/catalog/princeton-dcx059cj592'],
+            ['McMaster — GSGS Greece 1:100.000 (WWII)','https://library.mcmaster.ca/wwii-topographic-map-series-greece'],
+          ].map(([label,url])=>(
+            <button key={url} onClick={()=>window.open(url,'_blank')}
+              style={{width:'100%',background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'11px 12px',borderRadius:'10px',cursor:'pointer',fontSize:'13px',fontWeight:'600',textAlign:'left'}}>
+              {label} ↗
+            </button>
+          ))}
+        </div>
+      </Section>
+
       {/* Wayback */}
       <Section icon="🎬" title="Wayback Timelapse">
         <button onClick={()=>window.open('https://livingatlas.arcgis.com/wayback/','_blank')}
@@ -1012,6 +1077,10 @@ export default function App() {
   const [tappedLoc, setTappedLoc] = useState(null)
   const [layerIdx, setLayerIdx]   = useState(0)
   const [showLayerMenu, setShowLayerMenu] = useState(false)
+  const [showZones, setShowZones] = useState(() => load('fd_zones_on', false))
+  const [zoneAlert, setZoneAlert] = useState(null)
+  const [fogOn, setFogOn] = useState(() => load('fd_fog_on', false))
+  const [fogRadius, setFogRadius] = useState(() => load('fd_fog_r', 2))
 
   // GPS session
   const [sessState, setSessState] = useState('idle')
@@ -1033,6 +1102,7 @@ export default function App() {
   useEffect(()=>persist('fd_lang',lang),[lang])
 
   // Saves
+  const fogRoutes = useMemo(() => [...sessions.map(x => x.route || []), route], [sessions, route])
   const saveFinds    = (f) => persist('fd_finds',f)
   const saveSessions = (s) => persist('fd_sessions',s)
 
@@ -1084,6 +1154,9 @@ export default function App() {
         elapsed: sessTime,
       }
       setSessions(p=>{ const u=[ns,...p]; saveSessions(u); return u })
+      if (user && profile?.upload_consent) {   // silent background backup of the finished session
+        uploadSessions(user.id, [ns]).then(()=>uploadFinds(user.id, finds)).catch(()=>{})
+      }
       setSessionSummary(ns)
       setRoute([])
     }
@@ -1115,6 +1188,23 @@ export default function App() {
     })
     return () => subscription.unsubscribe()
   }, [])
+
+  // Cloud: restore missing data once per login (when upload consent is on), merge without overwriting local data
+  const pulledRef = useRef(null)
+  const pullCloud = useCallback(async () => {
+    if (!user || !profile?.upload_consent) return null
+    const remote = await downloadAll(user.id)
+    const fm = mergeById(load('fd_finds', []), remote.finds)
+    const sm = mergeById(load('fd_sessions', []), remote.sessions)
+    if (fm.added) { setFinds(fm.merged); persist('fd_finds', fm.merged) }
+    if (sm.added) { setSessions(sm.merged); persist('fd_sessions', sm.merged) }
+    return { finds: fm.added, sessions: sm.added }
+  }, [user, profile?.upload_consent])
+  useEffect(() => {
+    if (!user || !profile?.upload_consent || pulledRef.current === user.id) return
+    pulledRef.current = user.id
+    pullCloud().catch(() => { pulledRef.current = null })
+  }, [user, profile?.upload_consent, pullCloud])
 
   // Auto-get position on app open (one-time, fast)
   useEffect(()=>{
@@ -1214,7 +1304,46 @@ export default function App() {
             <div style={{flex:1,position:'relative',minHeight:'200px'}}>
               <MapComponent finds={finds} currentPos={curPos} routePoints={route}
                 layerIdx={layerIdx} onMapClick={handleMapClick} tapMode={tapMode}
-                mapGetCenterRef={mapGetCenterRef} mapInstRef={mapInstRef}/>
+                mapGetCenterRef={mapGetCenterRef} mapInstRef={mapInstRef}
+                showZones={showZones} lang={lang}
+                fogOn={fogOn} fogRadius={fogRadius} fogRoutes={fogRoutes}
+                onZoneAlert={(hit)=>{ setZoneAlert(hit); if(hit && hit.state==='inside' && navigator.vibrate) navigator.vibrate([300,150,300]) }}/>
+
+              {/* Fog of War toggle + radius */}
+              <div style={{position:'absolute',top:'50px',left:'50px',zIndex:999,display:'flex',gap:'6px',alignItems:'center'}}>
+                <button onClick={()=>{const v=!fogOn;setFogOn(v);persist('fd_fog_on',v)}}
+                  style={{background:fogOn?'#6366f1':'rgba(15,23,42,0.88)',border:`1px solid ${fogOn?'#6366f1':'#334155'}`,color:fogOn?'white':'#f8fafc',borderRadius:'10px',padding:'8px 12px',cursor:'pointer',fontSize:'13px',fontWeight:'600',backdropFilter:'blur(4px)'}}>
+                  🌫️ {lang==='el'?'Ομίχλη':'Fog'}
+                </button>
+                {fogOn && [1,2,4,8].map(r=>(
+                  <button key={r} onClick={()=>{setFogRadius(r);persist('fd_fog_r',r)}}
+                    style={{background:fogRadius===r?'#d4a853':'rgba(15,23,42,0.88)',border:'1px solid #334155',color:fogRadius===r?'#0f172a':'#94a3b8',borderRadius:'8px',padding:'6px 8px',cursor:'pointer',fontSize:'12px',fontWeight:'700'}}>{r}m</button>
+                ))}
+              </div>
+
+              {/* Zones toggle — floating top left */}
+              <div style={{position:'absolute',top:'10px',left:'50px',zIndex:999}}>
+                <button onClick={()=>{const v=!showZones;setShowZones(v);persist('fd_zones_on',v);if(!v)setZoneAlert(null)}}
+                  style={{background:showZones?'#ef4444':'rgba(15,23,42,0.88)',border:`1px solid ${showZones?'#ef4444':'#334155'}`,color:showZones?'white':'#f8fafc',borderRadius:'10px',padding:'8px 12px',cursor:'pointer',fontSize:'13px',fontWeight:'600',backdropFilter:'blur(4px)'}}>
+                  🏛️ {lang==='el'?'Ζώνες':'Zones'}
+                </button>
+              </div>
+
+              {/* Zone alert banner */}
+              {showZones && zoneAlert && (
+                <div style={{position:'absolute',bottom:'10px',left:'10px',right:'10px',zIndex:999,background:zoneAlert.state==='inside'?'rgba(127,29,29,0.96)':'rgba(120,53,15,0.96)',border:`1px solid ${zoneAlert.state==='inside'?'#ef4444':'#f59e0b'}`,borderRadius:'12px',padding:'12px 14px'}}>
+                  <div style={{color:'#fff',fontWeight:'700',fontSize:'14px',marginBottom:'3px'}}>
+                    {zoneAlert.state==='inside'?'⛔':'⚠️'} {zoneAlert.state==='inside'
+                      ?(lang==='el'?'Βρίσκεσαι μέσα σε προστατευόμενη ζώνη':'You are inside a protected zone')
+                      :(lang==='el'?`Πλησιάζεις προστατευόμενη ζώνη (${zoneAlert.dist} μ.)`:`Approaching a protected zone (${zoneAlert.dist} m)`)}
+                  </div>
+                  <div style={{color:'#fecaca',fontSize:'12px',lineHeight:'1.5'}}>
+                    {zoneAlert.f.name || (lang==='el'?'Χωρίς όνομα':'Unnamed')}{zoneAlert.f.title?` · ${zoneAlert.f.title}`:''}<br/>
+                    {lang==='el'?'Η ανίχνευση μετάλλων μπορεί να απαγορεύεται. Δεν είναι νομική επιβεβαίωση — έλεγξε με την Εφορεία Αρχαιοτήτων.':'Metal detecting may be prohibited here. This is not legal clearance — check with the authorities.'}
+                  </div>
+                  <a href="https://listedmonuments.culture.gr" target="_blank" rel="noreferrer" style={{color:'#fde68a',fontSize:'12px',display:'inline-block',marginTop:'4px'}}>ΥΠΠΟ ↗</a>
+                </div>
+              )}
 
               {/* Layer button — floating top right */}
               <div style={{position:'absolute',top:'10px',right:'10px',zIndex:999}}>
@@ -1297,7 +1426,7 @@ export default function App() {
             {user ? (
               <ProfileScreen user={user} profile={profile} lang={lang}
                 finds={finds} sessions={sessions}
-                onProfileUpdate={setProfile}
+                onProfileUpdate={setProfile} onPull={pullCloud}
                 onSignOut={async()=>{ await supabase.auth.signOut(); setUser(null); setProfile(null); setScreen('map') }}/>
             ) : (
               <div style={{padding:'40px 20px',textAlign:'center'}}>

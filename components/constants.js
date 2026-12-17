@@ -51,6 +51,20 @@ export const MAP_LAYERS = [
     maxZoom: 19,
     subdomains: "abcd",
   },
+  {
+    k: "morea1832",
+    emoji: "🏺",
+    label: { el: "Ιστορικός 1832 (Μαντινεία)", en: "Historic 1832 (Mantineia)" },
+    // Carte de la Morée, Dépôt de la Guerre 1832 — georeferenced panel, approx. error 150-450 m
+    url: "/historic/morea1832/{z}/{x}/{y}.webp",
+    attribution: "Dépôt Général de la Guerre, 1832 (Princeton Univ. Library) · georeferenced by FieldDetective",
+    maxZoom: 18,
+    maxNativeZoom: 14,
+    minZoom: 9,
+    opacity: 0.8,
+    under: "street",
+    bounds: [[37.399514, 22.270295], [37.698941, 22.625379]],
+  },
 ];
 
 export const CATEGORIES = ["Coin","Ring","Button","Buckle","Artifact","Jewelry","Token","Military","Tool","Unknown"];
