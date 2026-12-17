@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import AiQuota from './AiQuota'
 import { supabase, updateProfile, uploadFinds, uploadSessions } from '../lib/supabase'
 
 const EXPERIENCE = ['beginner','intermediate','expert']
@@ -195,6 +196,7 @@ export default function ProfileScreen({ user, profile, lang, finds, sessions, on
             {el?`Προστέθηκαν ${pullResult.finds} ευρήματα και ${pullResult.sessions} συνεδρίες (οι φωτογραφίες δεν συγχρονίζονται)`:`Added ${pullResult.finds} finds and ${pullResult.sessions} sessions (photos are not synced)`}
           </div>
         )}
+        <AiQuota lang={lang}/>
         {syncResult && (
           <div style={{color:'#22c55e',fontSize:'12px',textAlign:'center',marginTop:'8px'}}>
             {t.syncDone} {syncResult.finds} {t.totalFinds} · {syncResult.sessions} {t.totalSessions}

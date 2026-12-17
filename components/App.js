@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { supabase, getProfile, uploadFinds, uploadSessions, downloadAll, mergeById } from '../lib/supabase'
+import { supabase, authHeaders, getProfile, uploadFinds, uploadSessions, downloadAll, mergeById } from '../lib/supabase'
 import dynamic from 'next/dynamic'
 import { MAP_LAYERS, CATEGORIES, RARITY } from './constants'
 import { getR, isAnc, fmtTime, haverD, callAI, exportGPX, exportKML, exportCSV } from './helpers'
 
 const MapComponent    = dynamic(() => import('./Map'),           { ssr: false })
 const OfflineManager  = dynamic(() => import('./OfflineManager'), { ssr: false })
+const AiQuota         = dynamic(() => import('./AiQuota'),         { ssr: false })
 const AuthModal       = dynamic(() => import('./AuthModal'),       { ssr: false })
 const ProfileScreen   = dynamic(() => import('./ProfileScreen'),   { ssr: false })
 
@@ -73,13 +74,11 @@ const T = {
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 const useT = (lang) => T[lang] || T.en
-// Authorization header for /api/ai (server requires a signed-in user)
-const aiHeaders = async () => {
-  const { data: { session } } = await supabase.auth.getSession()
-  return { 'Content-Type': 'application/json', ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) }
-}
+const aiHeaders = authHeaders
 const aiErrText = (code, lang) => code === 'login_required'
   ? (lang==='el' ? 'Συνδέσου στο προφίλ σου για να χρησιμοποιήσεις την αναγνώριση AI. Μπορείς να συμπληρώσεις το εύρημα χειροκίνητα.' : 'Sign in to your profile to use AI identification. You can still fill in the find manually.')
+  : code === 'quota_exceeded'
+  ? (lang==='el' ? 'Έφτασες το ημερήσιο όριο δωρεάν αναγνωρίσεων AI. Μπορείς να συμπληρώσεις το εύρημα χειροκίνητα ή να αγοράσεις επιπλέον.' : 'You reached today\'s free AI limit. You can fill in the find manually or buy extra.')
   : code
 
 const persist = (key, val) => { try { localStorage.setItem(key, JSON.stringify(val)) } catch {} }
@@ -332,6 +331,7 @@ function FindModal({ lang, sessions, pos, onClose, onSave }) {
   const [b64, setB64]             = useState(null)
   const [aiData, setAiData]       = useState(null)
   const [aiErr, setAiErr]         = useState(null)
+  const [aiCode, setAiCode]       = useState(null)
   const [form, setForm]           = useState({ name:'', category:'Coin', depth:'', soil:'', notes:'', rarity:1 })
   const [saving, setSaving]       = useState(false)
   const camRef = useRef(null), galRef = useRef(null)
@@ -376,7 +376,7 @@ LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά
             })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(aiErrText(data.error, lang) || 'AI error')
+          if (!res.ok) { const er = new Error(aiErrText(data.error, lang) || 'AI error'); er.code = data.error; throw er }
           const parsed = JSON.parse(data.text.replace(/```json|```/g,'').trim())
           setAiData(parsed)
           setForm(f=>({
@@ -385,7 +385,7 @@ LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά
             rarity: Math.min(5, Math.max(1, parsed.rarity || 1)),
           }))
         } catch(e) {
-          setAiErr(e.message)
+          setAiErr(e.message); setAiCode(e.code || null)
         }
         setStep('form')
       }
@@ -546,6 +546,7 @@ LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά
                 </div>
               )}
 
+              {aiErr && aiCode==='quota_exceeded' && <AiQuota lang={lang} compact/>}
               {aiErr && <div style={{background:'#ef444422',border:'1px solid #ef4444',borderRadius:'10px',padding:'10px 14px',marginBottom:'14px',fontSize:'12px',color:'#fca5a5'}}>⚠️ {aiErr}</div>}
 
               {/* Form fields */}
