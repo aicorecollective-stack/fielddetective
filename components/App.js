@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { supabase, getProfile } from '../lib/supabase'
+import { supabase, getProfile, uploadFinds, uploadSessions, downloadAll, mergeById } from '../lib/supabase'
 import dynamic from 'next/dynamic'
 import { MAP_LAYERS, CATEGORIES, RARITY } from './constants'
 import { getR, isAnc, fmtTime, haverD, callAI, exportGPX, exportKML, exportCSV } from './helpers'
@@ -1120,6 +1120,9 @@ export default function App() {
         elapsed: sessTime,
       }
       setSessions(p=>{ const u=[ns,...p]; saveSessions(u); return u })
+      if (user && profile?.upload_consent) {   // silent background backup of the finished session
+        uploadSessions(user.id, [ns]).then(()=>uploadFinds(user.id, finds)).catch(()=>{})
+      }
       setSessionSummary(ns)
       setRoute([])
     }
@@ -1151,6 +1154,23 @@ export default function App() {
     })
     return () => subscription.unsubscribe()
   }, [])
+
+  // Cloud: restore missing data once per login (when upload consent is on), merge without overwriting local data
+  const pulledRef = useRef(null)
+  const pullCloud = useCallback(async () => {
+    if (!user || !profile?.upload_consent) return null
+    const remote = await downloadAll(user.id)
+    const fm = mergeById(load('fd_finds', []), remote.finds)
+    const sm = mergeById(load('fd_sessions', []), remote.sessions)
+    if (fm.added) { setFinds(fm.merged); persist('fd_finds', fm.merged) }
+    if (sm.added) { setSessions(sm.merged); persist('fd_sessions', sm.merged) }
+    return { finds: fm.added, sessions: sm.added }
+  }, [user, profile?.upload_consent])
+  useEffect(() => {
+    if (!user || !profile?.upload_consent || pulledRef.current === user.id) return
+    pulledRef.current = user.id
+    pullCloud().catch(() => { pulledRef.current = null })
+  }, [user, profile?.upload_consent, pullCloud])
 
   // Auto-get position on app open (one-time, fast)
   useEffect(()=>{
@@ -1372,7 +1392,7 @@ export default function App() {
             {user ? (
               <ProfileScreen user={user} profile={profile} lang={lang}
                 finds={finds} sessions={sessions}
-                onProfileUpdate={setProfile}
+                onProfileUpdate={setProfile} onPull={pullCloud}
                 onSignOut={async()=>{ await supabase.auth.signOut(); setUser(null); setProfile(null); setScreen('map') }}/>
             ) : (
               <div style={{padding:'40px 20px',textAlign:'center'}}>

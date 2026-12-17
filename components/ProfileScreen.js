@@ -7,12 +7,13 @@ const EXP_LABELS = {
   en: { beginner:'Beginner', intermediate:'Intermediate', expert:'Expert' },
 }
 
-export default function ProfileScreen({ user, profile, lang, finds, sessions, onProfileUpdate, onSignOut }) {
+export default function ProfileScreen({ user, profile, lang, finds, sessions, onProfileUpdate, onSignOut, onPull }) {
   const [editing, setEditing]   = useState(false)
   const [form, setForm]         = useState(profile || {})
   const [saving, setSaving]     = useState(false)
   const [syncing, setSyncing]   = useState(false)
   const [syncResult, setSyncResult] = useState(null)
+  const [pullResult, setPullResult] = useState(null)
   const [error, setError]       = useState(null)
   const el = lang === 'el'
   const t = {
@@ -66,6 +67,12 @@ export default function ProfileScreen({ user, profile, lang, finds, sessions, on
       await uploadSessions(user.id, sessions)
       setSyncResult({ finds: finds.length, sessions: sessions.length })
     } catch(e) { setError(e.message) }
+    setSyncing(false)
+  }
+
+  const restoreData = async () => {
+    setSyncing(true); setPullResult(null); setError(null)
+    try { setPullResult(await onPull()) } catch(e) { setError(e.message) }
     setSyncing(false)
   }
 
@@ -179,6 +186,15 @@ export default function ProfileScreen({ user, profile, lang, finds, sessions, on
           style={{width:'100%',background:profile?.upload_consent?'linear-gradient(135deg,#1e3a5f,#0f2340)':'#1e293b',border:`1px solid ${profile?.upload_consent?'#3b82f6':'#334155'}`,color:profile?.upload_consent?'#60a5fa':'#475569',padding:'13px',borderRadius:'10px',cursor:profile?.upload_consent?'pointer':'not-allowed',fontWeight:'600',fontSize:'14px'}}>
           {syncing ? t.syncing : t.syncNow}
         </button>
+        <button onClick={restoreData} disabled={syncing||!profile?.upload_consent}
+          style={{width:'100%',marginTop:'8px',background:'#1e293b',border:'1px solid #334155',color:profile?.upload_consent?'#94a3b8':'#475569',padding:'12px',borderRadius:'10px',cursor:profile?.upload_consent?'pointer':'not-allowed',fontWeight:'600',fontSize:'14px'}}>
+          ⬇️ {el?'Επαναφορά από το cloud':'Restore from cloud'}
+        </button>
+        {pullResult && (
+          <div style={{color:'#22c55e',fontSize:'12px',textAlign:'center',marginTop:'8px'}}>
+            {el?`Προστέθηκαν ${pullResult.finds} ευρήματα και ${pullResult.sessions} συνεδρίες (οι φωτογραφίες δεν συγχρονίζονται)`:`Added ${pullResult.finds} finds and ${pullResult.sessions} sessions (photos are not synced)`}
+          </div>
+        )}
         {syncResult && (
           <div style={{color:'#22c55e',fontSize:'12px',textAlign:'center',marginTop:'8px'}}>
             {t.syncDone} {syncResult.finds} {t.totalFinds} · {syncResult.sessions} {t.totalSessions}
