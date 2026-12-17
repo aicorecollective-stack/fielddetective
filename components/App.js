@@ -998,6 +998,22 @@ function SettingsScreen({ lang, setLang, fontSize, setFontSize, finds, setFinds,
         </button>
       </Section>
 
+      {/* Historical map sources */}
+      <Section icon="📜" title={lang==='el'?'Ιστορικοί χάρτες — πηγές':'Historical maps — sources'}>
+        <div style={{display:'flex',flexDirection:'column',gap:'8px'}}>
+          {[
+            ['Princeton — Carte de la Morée (1832)','https://maps.princeton.edu/catalog/princeton-rr1720068'],
+            ['Princeton — ΓΥΣ Πελοπόννησος (1926)','https://maps.princeton.edu/catalog/princeton-dcx059cj592'],
+            ['McMaster — GSGS Greece 1:100.000 (WWII)','https://library.mcmaster.ca/wwii-topographic-map-series-greece'],
+          ].map(([label,url])=>(
+            <button key={url} onClick={()=>window.open(url,'_blank')}
+              style={{width:'100%',background:'#1e293b',border:'1px solid #334155',color:'#94a3b8',padding:'11px 12px',borderRadius:'10px',cursor:'pointer',fontSize:'13px',fontWeight:'600',textAlign:'left'}}>
+              {label} ↗
+            </button>
+          ))}
+        </div>
+      </Section>
+
       {/* Wayback */}
       <Section icon="🎬" title="Wayback Timelapse">
         <button onClick={()=>window.open('https://livingatlas.arcgis.com/wayback/','_blank')}

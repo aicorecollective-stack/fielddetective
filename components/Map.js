@@ -3,10 +3,26 @@ import { MAP_LAYERS } from './constants'
 import { getR, isAnc } from './helpers'
 import { cellsFor, loadCell, checkPosition, ZONE_STYLE } from './zones'
 
+// Build tile layer(s) for a config; historic layers sit on top of a base layer with some transparency
+function buildLayers(L, cfg) {
+  const mk = (c) => {
+    const o = { attribution: c.attribution, maxZoom: c.maxZoom || 18 }
+    if (c.subdomains) o.subdomains = c.subdomains
+    if (c.maxNativeZoom) o.maxNativeZoom = c.maxNativeZoom
+    if (c.minZoom) o.minZoom = c.minZoom
+    if (c.opacity) o.opacity = c.opacity
+    if (c.bounds) o.bounds = c.bounds
+    return L.tileLayer(c.url, o)
+  }
+  const under = cfg.under ? mk(MAP_LAYERS.find(l => l.k === cfg.under)) : null
+  return { under, top: mk(cfg) }
+}
+
 export default function MapComponent({ finds, currentPos, routePoints, layerIdx, onMapClick, tapMode, mapGetCenterRef, mapInstRef, showZones, onZoneAlert, lang, fogOn, fogRoutes, fogRadius }) {
   const divRef     = useRef(null)
   const mapRef     = useRef(null)
   const tileRef    = useRef(null)
+  const underRef   = useRef(null)
   const markersRef = useRef([])
   const routePLRef = useRef(null)
   const posRef     = useRef(null)
@@ -53,10 +69,8 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     const L = window.L
     const center = currentPos ? [currentPos.lat, currentPos.lng] : [37.9838, 23.7275]
     mapRef.current = L.map(divRef.current, { zoomControl: true }).setView(center, 14)
-    const cfg = MAP_LAYERS[0]
-    const opts = { attribution: cfg.attribution, maxZoom: cfg.maxZoom || 18 }
-    if (cfg.subdomains) opts.subdomains = cfg.subdomains
-    tileRef.current = L.tileLayer(cfg.url, opts).addTo(mapRef.current)
+    const first = buildLayers(L, MAP_LAYERS[0])
+    tileRef.current = first.top.addTo(mapRef.current)
     if (mapInstRef)    mapInstRef.current    = mapRef.current
     if (mapGetCenterRef) mapGetCenterRef.current = () => { const c = mapRef.current?.getCenter(); return c ? { lat: c.lat, lng: c.lng } : null }
     mapRef.current.on('click', e => { if (onMapClickRef.current) onMapClickRef.current({ lat: e.latlng.lat, lng: e.latlng.lng }) })
@@ -68,11 +82,11 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
   useEffect(() => {
     if (!ready || !mapRef.current || !window.L) return
     const L = window.L
-    if (tileRef.current) { try { mapRef.current.removeLayer(tileRef.current) } catch {} tileRef.current = null }
-    const cfg = MAP_LAYERS[layerIdx]
-    const opts = { attribution: cfg.attribution, maxZoom: cfg.maxZoom || 18 }
-    if (cfg.subdomains) opts.subdomains = cfg.subdomains
-    tileRef.current = L.tileLayer(cfg.url, opts).addTo(mapRef.current)
+    if (tileRef.current)  { try { mapRef.current.removeLayer(tileRef.current) } catch {} tileRef.current = null }
+    if (underRef.current) { try { mapRef.current.removeLayer(underRef.current) } catch {} underRef.current = null }
+    const { under, top } = buildLayers(L, MAP_LAYERS[layerIdx])
+    if (under) underRef.current = under.addTo(mapRef.current)
+    tileRef.current = top.addTo(mapRef.current)
   }, [layerIdx, ready])
 
   // Finds markers
