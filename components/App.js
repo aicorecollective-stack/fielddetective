@@ -990,6 +990,14 @@ function SettingsScreen({ lang, setLang, fontSize, setFontSize, finds, setFinds,
         <OfflineManager currentPos={currentPos} lang={lang}/>
       </Section>
 
+      {/* Hellenic Cadastre historical aerial photos */}
+      <Section icon="🕰️" title={lang==='el'?'Ιστορικές Αεροφωτογραφίες 1945–1960':'Historical Aerial Photos 1945–1960'}>
+        <button onClick={()=>window.open('https://gis.ktimanet.gr/wms/ktbasemap/default.aspx','_blank')}
+          style={{width:'100%',background:'#1e293b',border:'1px solid #d4a853',color:'#d4a853',padding:'12px',borderRadius:'10px',cursor:'pointer',fontWeight:'600',fontSize:'14px'}}>
+          🕰️ {lang==='el'?'Άνοιγμα στο Κτηματολόγιο ↗ (επίλεξε «1945 - 1960»)':'Open Hellenic Cadastre viewer ↗ (choose “1945 - 1960”)'}
+        </button>
+      </Section>
+
       {/* Wayback */}
       <Section icon="🎬" title="Wayback Timelapse">
         <button onClick={()=>window.open('https://livingatlas.arcgis.com/wayback/','_blank')}
