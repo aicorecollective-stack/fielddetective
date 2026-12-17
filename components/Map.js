@@ -3,7 +3,7 @@ import { MAP_LAYERS } from './constants'
 import { getR, isAnc } from './helpers'
 import { cellsFor, loadCell, checkPosition, ZONE_STYLE } from './zones'
 
-export default function MapComponent({ finds, currentPos, routePoints, layerIdx, onMapClick, tapMode, mapGetCenterRef, mapInstRef, showZones, onZoneAlert, lang }) {
+export default function MapComponent({ finds, currentPos, routePoints, layerIdx, onMapClick, tapMode, mapGetCenterRef, mapInstRef, showZones, onZoneAlert, lang, fogOn, fogRoutes, fogRadius }) {
   const divRef     = useRef(null)
   const mapRef     = useRef(null)
   const tileRef    = useRef(null)
@@ -15,6 +15,8 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
   const lastAlertRef = useRef('')
   const onZoneAlertRef = useRef(onZoneAlert)
   useEffect(() => { onZoneAlertRef.current = onZoneAlert }, [onZoneAlert])
+  const fogRef = useRef(null)
+  const fogDataRef = useRef({ routes: [], radius: 2, pos: null })
   const [ready, setReady] = useState(false)
   const [mapH, setMapH]   = useState(400)
   const onMapClickRef = useRef(onMapClick)
@@ -157,6 +159,70 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     })()
     return () => { cancelled = true }
   }, [currentPos, showZones])
+
+  // ── Fog of War: dark veil with holes cut along every walked route ──
+  useEffect(() => { fogDataRef.current = { routes: fogRoutes || [], radius: fogRadius || 2, pos: currentPos }; if (fogRef.current) fogRef.current.redraw() },
+    [fogRoutes, fogRadius, currentPos])
+
+  useEffect(() => {
+    if (!ready || !mapRef.current || !window.L) return
+    const L = window.L, map = mapRef.current
+    if (!fogOn) { if (fogRef.current) { map.removeLayer(fogRef.current); fogRef.current = null } return }
+    const Fog = L.Layer.extend({
+      onAdd(m) {
+        this._map = m
+        const c = this._canvas = L.DomUtil.create('canvas', 'leaflet-zoom-hide')
+        c.style.pointerEvents = 'none'
+        c.style.zIndex = 450
+        m.getPanes().overlayPane.appendChild(c)
+        m.on('moveend zoomend resize viewreset', this.redraw, this)
+        this.redraw()
+      },
+      onRemove(m) {
+        m.off('moveend zoomend resize viewreset', this.redraw, this)
+        L.DomUtil.remove(this._canvas)
+      },
+      redraw() {
+        const m = this._map, c = this._canvas
+        if (!m || !c) return
+        const size = m.getSize(), pad = 0.5
+        const w = Math.round(size.x * (1 + 2 * pad)), h = Math.round(size.y * (1 + 2 * pad))
+        const topLeft = m.containerPointToLayerPoint([-size.x * pad, -size.y * pad])
+        L.DomUtil.setPosition(c, topLeft)
+        c.width = w; c.height = h
+        const ctx = c.getContext('2d')
+        ctx.clearRect(0, 0, w, h)
+        ctx.fillStyle = 'rgba(2,6,23,0.62)'
+        ctx.fillRect(0, 0, w, h)
+        const { routes, radius, pos } = fogDataRef.current
+        const lat = m.getCenter().lat
+        const mPerPx = 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, m.getZoom())
+        const width = Math.max(7, (radius * 2) / mPerPx)      // never thinner than 7px so a walked path stays visible
+        ctx.globalCompositeOperation = 'destination-out'
+        ctx.strokeStyle = 'rgba(0,0,0,1)'; ctx.fillStyle = 'rgba(0,0,0,1)'
+        ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round'
+        ctx.shadowColor = 'rgba(0,0,0,1)'; ctx.shadowBlur = Math.min(10, width / 2)
+        const pt = (p) => { const q = m.latLngToLayerPoint([p.lat, p.lng]); return [q.x - topLeft.x, q.y - topLeft.y] }
+        const inView = (x, y) => x > -width && y > -width && x < w + width && y < h + width
+        for (const r of routes) {
+          if (!r || r.length === 0) continue
+          ctx.beginPath()
+          let prev = null
+          for (const p of r) {
+            const [x, y] = pt(p)
+            if (prev && !(inView(x, y) || inView(prev[0], prev[1]))) { prev = [x, y]; continue }   // skip off-screen segments
+            if (!prev || !inView(prev[0], prev[1])) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+            prev = [x, y]
+          }
+          if (r.length === 1) { const [x, y] = pt(r[0]); ctx.arc(x, y, width / 2, 0, 7) ; ctx.fill() } else ctx.stroke()
+        }
+        if (pos) { const [x, y] = pt(pos); ctx.beginPath(); ctx.arc(x, y, width / 2, 0, 7); ctx.fill() }
+        ctx.globalCompositeOperation = 'source-over'
+      },
+    })
+    fogRef.current = new Fog().addTo(map)
+    return () => { try { map.removeLayer(fogRef.current) } catch {} fogRef.current = null }
+  }, [fogOn, ready])
 
   // Position dot
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { supabase, getProfile } from '../lib/supabase'
 import dynamic from 'next/dynamic'
 import { MAP_LAYERS, CATEGORIES, RARITY } from './constants'
@@ -1045,6 +1045,8 @@ export default function App() {
   const [showLayerMenu, setShowLayerMenu] = useState(false)
   const [showZones, setShowZones] = useState(() => load('fd_zones_on', false))
   const [zoneAlert, setZoneAlert] = useState(null)
+  const [fogOn, setFogOn] = useState(() => load('fd_fog_on', false))
+  const [fogRadius, setFogRadius] = useState(() => load('fd_fog_r', 2))
 
   // GPS session
   const [sessState, setSessState] = useState('idle')
@@ -1066,6 +1068,7 @@ export default function App() {
   useEffect(()=>persist('fd_lang',lang),[lang])
 
   // Saves
+  const fogRoutes = useMemo(() => [...sessions.map(x => x.route || []), route], [sessions, route])
   const saveFinds    = (f) => persist('fd_finds',f)
   const saveSessions = (s) => persist('fd_sessions',s)
 
@@ -1249,7 +1252,20 @@ export default function App() {
                 layerIdx={layerIdx} onMapClick={handleMapClick} tapMode={tapMode}
                 mapGetCenterRef={mapGetCenterRef} mapInstRef={mapInstRef}
                 showZones={showZones} lang={lang}
+                fogOn={fogOn} fogRadius={fogRadius} fogRoutes={fogRoutes}
                 onZoneAlert={(hit)=>{ setZoneAlert(hit); if(hit && hit.state==='inside' && navigator.vibrate) navigator.vibrate([300,150,300]) }}/>
+
+              {/* Fog of War toggle + radius */}
+              <div style={{position:'absolute',top:'50px',left:'50px',zIndex:999,display:'flex',gap:'6px',alignItems:'center'}}>
+                <button onClick={()=>{const v=!fogOn;setFogOn(v);persist('fd_fog_on',v)}}
+                  style={{background:fogOn?'#6366f1':'rgba(15,23,42,0.88)',border:`1px solid ${fogOn?'#6366f1':'#334155'}`,color:fogOn?'white':'#f8fafc',borderRadius:'10px',padding:'8px 12px',cursor:'pointer',fontSize:'13px',fontWeight:'600',backdropFilter:'blur(4px)'}}>
+                  🌫️ {lang==='el'?'Ομίχλη':'Fog'}
+                </button>
+                {fogOn && [1,2,4,8].map(r=>(
+                  <button key={r} onClick={()=>{setFogRadius(r);persist('fd_fog_r',r)}}
+                    style={{background:fogRadius===r?'#d4a853':'rgba(15,23,42,0.88)',border:'1px solid #334155',color:fogRadius===r?'#0f172a':'#94a3b8',borderRadius:'8px',padding:'6px 8px',cursor:'pointer',fontSize:'12px',fontWeight:'700'}}>{r}m</button>
+                ))}
+              </div>
 
               {/* Zones toggle — floating top left */}
               <div style={{position:'absolute',top:'10px',left:'50px',zIndex:999}}>
