@@ -6,9 +6,9 @@ import { cellsFor, loadCell, checkPosition, ZONE_STYLE } from './zones'
 // Build tile layer(s) for a config; historic layers sit on top of a base layer with some transparency
 function buildLayers(L, cfg) {
   const mk = (c) => {
-    const o = { attribution: c.attribution, maxZoom: c.maxZoom || 18 }
+    // tiles stop at their native zoom; beyond that the browser upscales them so the user can zoom in further to mark spots
+    const o = { attribution: c.attribution, maxZoom: 22, maxNativeZoom: c.maxNativeZoom || c.maxZoom || 18 }
     if (c.subdomains) o.subdomains = c.subdomains
-    if (c.maxNativeZoom) o.maxNativeZoom = c.maxNativeZoom
     if (c.minZoom) o.minZoom = c.minZoom
     if (c.opacity) o.opacity = c.opacity
     if (c.bounds) o.bounds = c.bounds
@@ -68,7 +68,7 @@ export default function MapComponent({ finds, currentPos, routePoints, layerIdx,
     if (!ready || !divRef.current || mapRef.current) return
     const L = window.L
     const center = currentPos ? [currentPos.lat, currentPos.lng] : [37.9838, 23.7275]
-    mapRef.current = L.map(divRef.current, { zoomControl: true }).setView(center, 14)
+    mapRef.current = L.map(divRef.current, { zoomControl: true, maxZoom: 22, zoomSnap: 0.5, zoomDelta: 1 }).setView(center, 14)
     const first = buildLayers(L, MAP_LAYERS[0])
     tileRef.current = first.top.addTo(mapRef.current)
     if (mapInstRef)    mapInstRef.current    = mapRef.current
