@@ -73,6 +73,15 @@ const T = {
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 const useT = (lang) => T[lang] || T.en
+// Authorization header for /api/ai (server requires a signed-in user)
+const aiHeaders = async () => {
+  const { data: { session } } = await supabase.auth.getSession()
+  return { 'Content-Type': 'application/json', ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) }
+}
+const aiErrText = (code, lang) => code === 'login_required'
+  ? (lang==='el' ? 'Συνδέσου στο προφίλ σου για να χρησιμοποιήσεις την αναγνώριση AI. Μπορείς να συμπληρώσεις το εύρημα χειροκίνητα.' : 'Sign in to your profile to use AI identification. You can still fill in the find manually.')
+  : code
+
 const persist = (key, val) => { try { localStorage.setItem(key, JSON.stringify(val)) } catch {} }
 const load    = (key, def) => { try { return JSON.parse(localStorage.getItem(key)) ?? def } catch { return def } }
 
@@ -346,7 +355,7 @@ function FindModal({ lang, sessions, pos, onClose, onSave }) {
         setAiErr(null)
         try {
           const res = await fetch('/api/ai', {
-            method:'POST', headers:{'Content-Type':'application/json'},
+            method:'POST', headers: await aiHeaders(),
             body: JSON.stringify({
               prompt: `You are an expert archaeologist and numismatist analyzing a metal detector find photo.
 LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά)':'English'}. Write EVERY human-readable text value below in ${lang==='el'?'Greek (Ελληνικά), using Greek script — do not answer in English':'English'}. Keep the JSON keys exactly as shown (English). Respond with JSON only, no other text.
@@ -367,7 +376,7 @@ LANGUAGE RULE: the app user's language is ${lang==='el'?'Greek (Ελληνικά
             })
           })
           const data = await res.json()
-          if (!res.ok) throw new Error(data.error || 'AI error')
+          if (!res.ok) throw new Error(aiErrText(data.error, lang) || 'AI error')
           const parsed = JSON.parse(data.text.replace(/```json|```/g,'').trim())
           setAiData(parsed)
           setForm(f=>({
@@ -612,14 +621,14 @@ function SessionSummary({ session, finds, lang, onDone }) {
     try {
       const findsList = sf.map(f=>`${f.name} (${f.category}, depth ${f.depth}cm, rarity ${f.rarity}/5${f.aiData?.ancient?' ANCIENT':''})`)
       const res = await fetch('/api/ai', {
-        method:'POST', headers:{'Content-Type':'application/json'},
+        method:'POST', headers: await aiHeaders(),
         body: JSON.stringify({
           prompt: `You are a metal detecting expert. Session details: Location: ${session.location}, Duration: ${session.duration} min, Distance: ${session.distance}km, Finds: ${findsList.join(', ')||'none'}.
 Write a brief summary ENTIRELY in ${lang==='el'?'Greek (Ελληνικά), not English':'English'} (3-4 sentences): what was found, historical significance of the area, and one practical tip for the next session here. Be enthusiastic and specific.`
         })
       })
       const data = await res.json()
-      setSummary(data.text)
+      setSummary(res.ok ? data.text : aiErrText(data.error, lang))
     } catch(e) {}
     setLoading(false)
   }
